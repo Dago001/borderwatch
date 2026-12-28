@@ -1,19 +1,26 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
     /**
-     * A basic test example.
+     * Verifies the BORDERWATCH API health endpoint responds with HTTP 200,
+     * live MySQL connectivity status, and a request correlation identifier.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_api_health_endpoint_returns_ok_with_database_status(): void
     {
-        $response = $this->get('/');
+        $response = $this->getJson('/api/v1/health');
 
-        $response->assertStatus(200);
+        $response
+            ->assertOk()
+            ->assertHeader('X-Correlation-Id')
+            ->assertJsonStructure(['status', 'timestamp', 'database'])
+            ->assertJsonPath('status', 'ok')
+            ->assertJsonPath('database', 'ok');
     }
 }
