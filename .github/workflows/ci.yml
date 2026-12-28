@@ -1,0 +1,87 @@
+name: BORDERWATCH CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (Laravel + MySQL 8.4 LTS)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: borderwatch_test
+          MYSQL_USER: borderwatch_app
+          MYSQL_PASSWORD: dev_only_change_me
+          MYSQL_ROOT_PASSWORD: dev_only_root_change_me
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pdev_only_root_change_me"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql, fileinfo, openssl, sodium, mbstring
+      - name: Install dependencies & audit
+        working-directory: backend
+        run: |
+          composer install --no-interaction --prefer-dist
+          composer audit --no-interaction
+      - name: Run PHPUnit security and integration tests
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          php artisan test --no-interaction
+
+  analytics:
+    name: Isolated Python Analytics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Python analytics unit tests
+        working-directory: analytics
+        run: python3 -m unittest discover -s tests -v
+
+  web:
+    name: Web (Next.js + TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install, test, typecheck, and build
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run lint
+          npm run build
+
+  mobile:
+    name: Mobile (Flutter Offline-First)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Analyze and test Flutter app
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test

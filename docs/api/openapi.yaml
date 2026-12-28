@@ -1,0 +1,419 @@
+openapi: 3.1.0
+info:
+  title: BORDERWATCH API
+  version: 0.2.0-pilot
+  summary: Global Border Incident Reporting and Intelligence Support Platform REST API
+  description: |
+    Complete OpenAPI 3.1 specification covering all live `/api/v1` endpoints:
+    System Health, Identity/MFA/Sessions, Tenant & Organisational Administration,
+    User Provisioning/Suspension/Password Reset, Officer Incident Reporting &
+    Supervisory Review Workflows, Digital Evidence Management, Geospatial Services
+    (MySQL 8.4 Spatial SRID 4326), Async Queued Python Analytics, Operational
+    Dashboards, Data Lifecycle & Legal Holds, Authenticated & Public Community
+    Reporting, and Append-Only Audit Logs.
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development server
+security:
+  - bearerAuth: []
+tags:
+  - name: System
+  - name: Auth
+  - name: Tenancy
+  - name: AdminUsers
+  - name: Incidents
+  - name: Workflow
+  - name: Evidence
+  - name: Geospatial
+  - name: Analytics
+  - name: Lifecycle
+  - name: Community
+  - name: PublicCommunity
+  - name: Audit
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Live database-backed health check
+      security: []
+      responses:
+        "200": { description: Service healthy }
+        "503": { description: Database unavailable }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in (enforces TOTP MFA and issues restricted mfa:setup token for unenrolled privileged roles)
+      security: []
+      responses:
+        "200": { description: Authenticated or MFA enrollment required }
+        "401": { $ref: "#/components/responses/ProblemResponse" }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+        "429": { $ref: "#/components/responses/ProblemResponse" }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get authenticated user profile and active tenant memberships
+      responses:
+        "200": { description: User profile }
+        "401": { $ref: "#/components/responses/ProblemResponse" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current Sanctum session token
+      responses:
+        "200": { description: Signed out }
+  /auth/mfa/setup:
+    post:
+      tags: [Auth]
+      summary: Generate encrypted RFC 6238 TOTP secret and provisioning URI
+      responses:
+        "200": { description: Secret and otpauth URI }
+  /auth/mfa/confirm:
+    post:
+      tags: [Auth]
+      summary: Verify 6-digit TOTP code, enable MFA, and upgrade restricted setup token
+      responses:
+        "200": { description: MFA enabled }
+        "422": { $ref: "#/components/responses/ProblemResponse" }
+  /auth/sessions:
+    get:
+      tags: [Auth]
+      summary: List active device sessions for the authenticated user
+      responses:
+        "200": { description: Active sessions }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+  /auth/sessions/{tokenId}:
+    delete:
+      tags: [Auth]
+      summary: Revoke a specific device session
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Session revoked }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /tenancy/config:
+    get:
+      tags: [Tenancy]
+      summary: Retrieve active tenant theme, terminology, locales, org-scoping, and community policy
+      responses:
+        "200": { description: Tenant configuration }
+    patch:
+      tags: [Tenancy]
+      summary: Update tenant configuration (requires tenancy.config.update)
+      responses:
+        "200": { description: Updated tenant configuration }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+  /tenancy/org-nodes:
+    get:
+      tags: [Tenancy]
+      summary: List tenant organisational hierarchy nodes
+      responses:
+        "200": { description: Organisational units }
+    post:
+      tags: [Tenancy]
+      summary: Create an organisational unit within active tenant
+      responses:
+        "201": { description: Unit created }
+  /tenancy/org-nodes/{uuid}:
+    get:
+      tags: [Tenancy]
+      summary: Get single organisational unit by UUID
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Unit detail }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /admin/users:
+    get:
+      tags: [AdminUsers]
+      summary: List tenant users and memberships (requires tenancy.org.manage)
+      responses:
+        "200": { description: Tenant users }
+    post:
+      tags: [AdminUsers]
+      summary: Provision a new tenant user and membership (requires tenancy.org.manage)
+      responses:
+        "201": { description: User provisioned }
+  /admin/users/{uuid}/status:
+    patch:
+      tags: [AdminUsers]
+      summary: Suspend, deactivate, or activate a tenant user (revokes tokens on suspension)
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Status updated }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /admin/users/{uuid}/reset-password:
+    post:
+      tags: [AdminUsers]
+      summary: Reset tenant user password (Argon2id) and revoke all active sessions
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Password reset }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /categories:
+    get:
+      tags: [Incidents]
+      summary: List active incident categories configured for the tenant
+      responses:
+        "200": { description: Categories }
+  /workflow/stages:
+    get:
+      tags: [Workflow]
+      summary: List configurable workflow stages for the tenant
+      responses:
+        "200": { description: Workflow stages }
+  /incidents:
+    get:
+      tags: [Incidents]
+      summary: List tenant-scoped officer incidents (enforces org-node subtree ABAC when enabled)
+      responses:
+        "200": { description: Paginated incidents }
+    post:
+      tags: [Incidents]
+      summary: Create officer incident report with optional Spatial SRID 4326 location and Idempotency-Key
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201": { description: Incident created or idempotent replay }
+        "409": { $ref: "#/components/responses/ProblemResponse" }
+        "422": { $ref: "#/components/responses/ProblemResponse" }
+  /incidents/{uuid}:
+    get:
+      tags: [Incidents]
+      summary: Retrieve incident with immutable revision and review history
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Incident detail }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+    patch:
+      tags: [Incidents]
+      summary: Controlled amendment requiring expected_version and change_reason (blocked on verified/closed/rejected)
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Incident amended }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+        "409": { $ref: "#/components/responses/ProblemResponse" }
+  /incidents/{uuid}/reviews:
+    post:
+      tags: [Workflow]
+      summary: Apply supervisory workflow transition (enforces Separation of Duties and append-only ReviewAction)
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "201": { description: Review decision recorded }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+        "422": { $ref: "#/components/responses/ProblemResponse" }
+  /incidents/{uuid}/evidence:
+    post:
+      tags: [Evidence]
+      summary: Stream-upload digital evidence with magic-byte validation and server-side SHA-256
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "201": { description: Evidence stored in private disk }
+        "422": { $ref: "#/components/responses/ProblemResponse" }
+  /community/submissions/{uuid}/evidence:
+    post:
+      tags: [Evidence]
+      summary: Attach validated SHA-256 hashed evidence to a tenant community submission
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "201": { description: Community evidence stored }
+        "422": { $ref: "#/components/responses/ProblemResponse" }
+  /evidence/{uuid}:
+    get:
+      tags: [Evidence]
+      summary: Retrieve evidence metadata, hash history, and append-only custody timeline
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Evidence detail }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /evidence/{uuid}/verify:
+    post:
+      tags: [Evidence]
+      summary: Stream-recalculate SHA-256 and detect out-of-band file alteration
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Integrity verified }
+        "409": { $ref: "#/components/responses/ProblemResponse" }
+  /evidence/{uuid}/download:
+    get:
+      tags: [Evidence]
+      summary: Authorised, integrity-verified streamed download (requires evidence.download)
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Binary stream with X-Evidence-SHA256 }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+        "409": { $ref: "#/components/responses/ProblemResponse" }
+  /geospatial/incidents:
+    get:
+      tags: [Geospatial]
+      summary: MySQL 8.4 Spatial SRID 4326 radius/bbox GeoJSON query with permission-aware coordinate redaction
+      responses:
+        "200": { description: GeoJSON FeatureCollection }
+  /geospatial/summary:
+    get:
+      tags: [Geospatial]
+      summary: Regional incident count summary
+      responses:
+        "200": { description: Regional aggregates }
+  /dashboard/summary:
+    get:
+      tags: [Analytics]
+      summary: Real database-derived operational dashboard metrics
+      responses:
+        "200": { description: Operational counts }
+  /analytics/summary:
+    get:
+      tags: [Analytics]
+      summary: Execute single-tenant explainable Python analytics via job pipeline
+      responses:
+        "200": { description: Explainable advisory findings }
+  /analytics/runs:
+    post:
+      tags: [Analytics]
+      summary: Dispatch asynchronous tenant-scoped Python analytical queue job
+      responses:
+        "202": { description: Analytical run queued/completed }
+  /analytics/runs/{uuid}:
+    get:
+      tags: [Analytics]
+      summary: Retrieve status and explainable findings for an analytical run
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Analytical run detail }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /lifecycle/policies:
+    get:
+      tags: [Lifecycle]
+      summary: List tenant data retention policies
+      responses:
+        "200": { description: Retention policies }
+    post:
+      tags: [Lifecycle]
+      summary: Create or update a tenant data retention policy
+      responses:
+        "201": { description: Policy saved }
+  /lifecycle/legal-holds:
+    post:
+      tags: [Lifecycle]
+      summary: Place a legal hold protecting a tenant incident or evidence item from deletion
+      responses:
+        "201": { description: Legal hold placed }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /lifecycle/check-deletion:
+    post:
+      tags: [Lifecycle]
+      summary: Check whether a record is eligible for retention deletion (returns 409 if legal hold active)
+      responses:
+        "200": { description: Eligible }
+        "409": { $ref: "#/components/responses/ProblemResponse" }
+  /community/submissions:
+    post:
+      tags: [Community]
+      summary: Authenticated community submission intake (starts UNVERIFIED)
+      responses:
+        "201": { description: Submission received }
+  /community/my-submissions:
+    get:
+      tags: [Community]
+      summary: List the authenticated community reporter's own submissions
+      responses:
+        "200": { description: Own submissions }
+  /community/queue:
+    get:
+      tags: [Community]
+      summary: Isolated officer review queue for UNVERIFIED community submissions (excludes encrypted contacts)
+      responses:
+        "200": { description: Queue items }
+  /community/queue/{uuid}/review:
+    post:
+      tags: [Community]
+      summary: Officer review action (acknowledge, request_clarification, refer, accept into initial_review, close)
+      parameters:
+        - $ref: "#/components/parameters/ResourceUuid"
+      responses:
+        "200": { description: Review applied }
+  /public/{tenantCode}/community/submissions:
+    post:
+      tags: [PublicCommunity]
+      summary: Public unauthenticated anonymous/confidential community reporting (policy-gated, honeypot & burst throttled)
+      security: []
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: UNVERIFIED submission receipt }
+        "403": { $ref: "#/components/responses/ProblemResponse" }
+        "422": { $ref: "#/components/responses/ProblemResponse" }
+        "429": { $ref: "#/components/responses/ProblemResponse" }
+  /public/{tenantCode}/community/status/{referenceNumber}:
+    get:
+      tags: [PublicCommunity]
+      summary: Safe public tracking status by reference number (never exposes description or contacts)
+      security: []
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: referenceNumber
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Safe status }
+        "404": { $ref: "#/components/responses/ProblemResponse" }
+  /audit/events:
+    get:
+      tags: [Audit]
+      summary: List tenant-scoped append-only audit events (requires audit.read)
+      responses:
+        "200": { description: Audit events }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: SanctumToken
+  parameters:
+    ResourceUuid:
+      name: uuid
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, format: uuid }
+  responses:
+    ProblemResponse:
+      description: RFC 9457 Problem Details error response
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [type, title, status, detail]
+            properties:
+              type: { type: string, format: uri }
+              title: { type: string }
+              status: { type: integer }
+              detail: { type: string }
+              instance: { type: string }
+              correlation_id: { type: string }
+              errors: { type: object }

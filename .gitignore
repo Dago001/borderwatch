@@ -1,0 +1,51 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# PHP / Laravel
+backend/vendor/
+backend/storage/*.key
+backend/storage/app/private/
+backend/storage/framework/cache/
+backend/storage/framework/sessions/
+backend/storage/framework/views/
+backend/storage/logs/*.log
+backend/bootstrap/cache/*
+!backend/bootstrap/cache/.gitignore
+
+# Node / Next.js
+web/node_modules/
+web/.next/
+web/out/
+web/coverage/
+*.tsbuildinfo
+npm-debug.log*
+
+# Flutter / Dart
+mobile/.dart_tool/
+mobile/.packages
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+
+# Python / Analytics
+analytics/.venv/
+analytics/__pycache__/
+analytics/.pytest_cache/
+*.pyc
+
+# Infra runtime volumes
+infra/data/
