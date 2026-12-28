@@ -1,0 +1,17 @@
+# ==============================================================================
+# BORDERWATCH Staging — Cron Schedule Template
+# ==============================================================================
+# Install at: /etc/cron.d/borderwatch-staging (chmod 0644, owned by root:root)
+# Ensure /etc/borderwatch/backup.env is chmod 0600, owned by borderwatch:borderwatch
+# ==============================================================================
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+# 1. Laravel Task Scheduler (every minute)
+* * * * * borderwatch /usr/bin/php /opt/borderwatch/backend/artisan schedule:run >> /var/log/borderwatch/scheduler.log 2>&1
+
+# 2. Nightly Encrypted MySQL 8.4 + Private Evidence Backup (02:00 UTC)
+0 2 * * * borderwatch set -a && source /etc/borderwatch/backup.env && set +a && /opt/borderwatch/infra/staging/scripts/encrypted-backup.sh >> /var/log/borderwatch/backup.log 2>&1
+
+# 3. Weekly Automated Backup Restoration Drill (Sundays 04:00 UTC)
+0 4 * * 0 borderwatch set -a && source /etc/borderwatch/backup.env && set +a && /opt/borderwatch/infra/scripts/backup-restore-verify.sh >> /var/log/borderwatch/restore-drill.log 2>&1

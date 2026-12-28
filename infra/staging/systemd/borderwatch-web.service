@@ -1,0 +1,30 @@
+[Unit]
+Description=BORDERWATCH Staging Next.js Web Application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=borderwatch
+Group=borderwatch
+WorkingDirectory=/opt/borderwatch/web
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npm run start -- --hostname 127.0.0.1 --port 3000
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Least-privilege systemd hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/borderwatch/web
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=borderwatch-web
+
+[Install]
+WantedBy=multi-user.target
