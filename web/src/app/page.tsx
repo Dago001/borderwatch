@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useAuthSession } from "@/components/AuthSessionProvider";
 import { useTenantTheme } from "@/components/TenantThemeProvider";
@@ -48,13 +48,11 @@ export default function OperationsHomePage() {
   const { theme, locale, t } = useTenantTheme();
   const {
     token,
-    user,
     mfaEnrollmentRequired,
     activeTenantCode,
     signIn,
     setupMfa,
     confirmMfa,
-    signOut,
   } = useAuthSession();
 
   const tenantCode = activeTenantCode ?? theme.tenantCode;
@@ -70,6 +68,10 @@ export default function OperationsHomePage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [incidents, setIncidents] = useState<IncidentSummaryRow[]>([]);
   const [summary, setSummary] = useState<DashboardSummaryData | null>(null);
+
+  // Queue Search & Stage Filter
+  const [searchQuery, setSearchQuery] = useState("");
+  const [stageFilter, setStageFilter] = useState("all");
 
   // New Incident Form
   const [incTitle, setIncTitle] = useState("");
@@ -108,6 +110,22 @@ export default function OperationsHomePage() {
   useEffect(() => {
     void loadOperationalData();
   }, [loadOperationalData]);
+
+  const filteredIncidents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return incidents.filter((row) => {
+      if (stageFilter !== "all" && (row.stage_code ?? "") !== stageFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        row.reference_number.toLowerCase().includes(q) ||
+        row.title.toLowerCase().includes(q) ||
+        (row.border_area ?? "").toLowerCase().includes(q) ||
+        (row.category_name ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [incidents, searchQuery, stageFilter]);
 
   async function handleSignIn(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -272,10 +290,18 @@ export default function OperationsHomePage() {
     {
       key: "reference",
       header: "Reference",
-      render: (row) => <span className="bw-mono">{row.reference_number}</span>,
+      render: (row) => <span className="bw-ref-chip">{row.reference_number}</span>,
     },
-    { key: "title", header: "Title", render: (row) => row.title },
-    { key: "category", header: "Category", render: (row) => row.category_name ?? "Uncategorised" },
+    {
+      key: "title",
+      header: "Incident Title",
+      render: (row) => <span style={{ fontWeight: 600 }}>{row.title}</span>,
+    },
+    {
+      key: "category",
+      header: "Category",
+      render: (row) => row.category_name ?? "Uncategorised",
+    },
     {
       key: "location",
       header: "Location",
@@ -289,9 +315,12 @@ export default function OperationsHomePage() {
             : "";
         if (area && coords) {
           return (
-            <span>
-              {area} <span className="bw-mono">({coords})</span>
-            </span>
+            <div>
+              <div>{area}</div>
+              <div className="bw-mono" style={{ color: "var(--bw-color-text-muted)", fontSize: "0.75rem" }}>
+                {coords}
+              </div>
+            </div>
           );
         }
         if (coords) return <span className="bw-mono">{coords}</span>;
@@ -300,10 +329,10 @@ export default function OperationsHomePage() {
     },
     {
       key: "status",
-      header: "Stage",
+      header: "Workflow Stage",
       render: (row) => (
         <StatusBadge
-          tone={row.stage_code === "verified" ? "verified" : "info"}
+          tone={row.stage_code === "verified" ? "verified" : row.stage_code === "rejected" ? "alert" : "info"}
           label={row.stage_name ?? row.stage_code ?? "Submitted"}
         />
       ),
@@ -311,7 +340,11 @@ export default function OperationsHomePage() {
     {
       key: "receivedAtUtc",
       header: `Received (${theme.timeZone})`,
-      render: (row) => formatUtcTimestamp(row.received_at, locale, theme.timeZone),
+      render: (row) => (
+        <span style={{ color: "var(--bw-color-text-secondary)", whiteSpace: "nowrap" }}>
+          {formatUtcTimestamp(row.received_at, locale, theme.timeZone)}
+        </span>
+      ),
     },
     {
       key: "actions",
@@ -319,7 +352,7 @@ export default function OperationsHomePage() {
       render: (row) => (
         <button
           type="button"
-          className="bw-button bw-button-secondary"
+          className="bw-button bw-button-secondary bw-button-sm"
           onClick={() => {
             setSelected(row);
             setAmendDescription(row.description);
@@ -331,35 +364,29 @@ export default function OperationsHomePage() {
     },
   ];
 
+  const isUnitScoped = summary?.scope === "org_unit";
+  const scopeTitle = isUnitScoped
+    ? `Authorised Unit: ${summary?.org_node?.name ?? "Assigned Unit"}`
+    : "Tenant-Wide Operational Scope";
+
   return (
     <AppShell mode="operations">
-      <section aria-labelledby="ops-heading" style={{ display: "grid", gap: "1.25rem" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", gap: "0.75rem" }}>
+      <section aria-labelledby="ops-heading" style={{ display: "grid", gap: "1.5rem" }}>
+        <div className="bw-page-header">
           <div>
-            <h1 id="ops-heading" style={{ margin: 0, fontSize: "1.5rem" }}>
+            <h1 id="ops-heading" className="bw-page-title">
               {theme.terminology.incidentReport} Workspace
             </h1>
-            <p style={{ marginBlockStart: "0.25rem", marginBlockEnd: 0, color: "var(--bw-color-text-secondary)" }}>
-              Tenant-isolated operational workspace backed by live MySQL 8.4 endpoints.
+            <p className="bw-page-subtitle">
+              Structured incident intake, controlled amendment, and supervisory verification.
             </p>
           </div>
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+          {summary ? (
             <StatusBadge
-              tone={token && !mfaEnrollmentRequired ? "verified" : "neutral"}
-              label={
-                token
-                  ? mfaEnrollmentRequired
-                    ? "MFA Enrollment Required"
-                    : `Signed in: ${user?.email ?? "Officer"}`
-                  : "Sign-In Required"
-              }
+              tone={isUnitScoped ? "info" : "neutral"}
+              label={scopeTitle}
             />
-            {token ? (
-              <button type="button" className="bw-button bw-button-secondary" onClick={() => void signOut()}>
-                Sign out
-              </button>
-            ) : null}
-          </div>
+          ) : null}
         </div>
 
         {error ? (
@@ -375,104 +402,194 @@ export default function OperationsHomePage() {
         ) : null}
 
         {!token ? (
-          <form className="bw-panel" onSubmit={handleSignIn} aria-labelledby="signin-heading" style={{ maxInlineSize: "32rem" }}>
-            <h2 id="signin-heading" style={{ marginBlockStart: 0, fontSize: "1.125rem" }}>
-              Authorised Officer Sign-In
-            </h2>
-            <div className="bw-field">
-              <label htmlFor="ops-email">Official email</label>
-              <input id="ops-email" type="email" autoComplete="username" required className="bw-input" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <div className="bw-field">
-              <label htmlFor="ops-password">Password</label>
-              <input id="ops-password" type="password" autoComplete="current-password" required className="bw-input" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </div>
-            <div className="bw-field">
-              <label htmlFor="ops-mfa">TOTP MFA code (if enabled)</label>
-              <input id="ops-mfa" type="text" inputMode="numeric" autoComplete="one-time-code" className="bw-input" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} />
-            </div>
-            <button type="submit" className="bw-button bw-button-primary" disabled={loading}>
-              {loading ? "Signing in..." : "Sign in to tenant workspace"}
-            </button>
-          </form>
-        ) : mfaEnrollmentRequired ? (
-          <div className="bw-panel" style={{ maxInlineSize: "36rem" }}>
-            <h2 style={{ marginBlockStart: 0, fontSize: "1.125rem" }}>Mandatory MFA Enrollment</h2>
-            <p style={{ color: "var(--bw-color-text-secondary)" }}>
-              Your privileged role requires TOTP multi-factor authentication before accessing operational records.
-            </p>
-            {!mfaSetupSecret ? (
-              <button type="button" className="bw-button bw-button-primary" onClick={() => void handleStartMfaSetup()}>
-                Generate TOTP Secret
-              </button>
-            ) : (
-              <form onSubmit={handleConfirmMfa}>
-                <p>
-                  Authenticator Secret: <code className="bw-mono">{mfaSetupSecret}</code>
-                </p>
-                <div className="bw-field">
-                  <label htmlFor="mfa-confirm-code">Enter 6-digit TOTP code</label>
-                  <input id="mfa-confirm-code" type="text" inputMode="numeric" required maxLength={6} className="bw-input" value={mfaConfirmCode} onChange={(e) => setMfaConfirmCode(e.target.value)} />
+          <div className="bw-auth-shell">
+            <form className="bw-panel" onSubmit={handleSignIn} aria-labelledby="signin-heading">
+              <div className="bw-panel-header">
+                <div>
+                  <h2 id="signin-heading" className="bw-panel-title">
+                    Authorised Officer Sign-In
+                  </h2>
+                  <p className="bw-panel-subtitle">
+                    Tenant-isolated session · Mandatory TOTP MFA for privileged roles
+                  </p>
                 </div>
-                <button type="submit" className="bw-button bw-button-primary">
-                  Verify and enable MFA
+              </div>
+              <div className="bw-field">
+                <label htmlFor="ops-email">Official Email</label>
+                <input
+                  id="ops-email"
+                  type="email"
+                  autoComplete="username"
+                  required
+                  placeholder="officer@agency.gov"
+                  className="bw-input"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <div className="bw-field">
+                <label htmlFor="ops-password">Password</label>
+                <input
+                  id="ops-password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  className="bw-input"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <div className="bw-field">
+                <label htmlFor="ops-mfa">TOTP MFA Code</label>
+                <input
+                  id="ops-mfa"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="6-digit code (if enabled)"
+                  className="bw-input"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="bw-button bw-button-primary"
+                style={{ inlineSize: "100%", marginBlockStart: "0.25rem" }}
+                disabled={loading}
+              >
+                {loading ? "Signing in..." : "Sign in to tenant workspace"}
+              </button>
+            </form>
+          </div>
+        ) : mfaEnrollmentRequired ? (
+          <div className="bw-auth-shell">
+            <div className="bw-panel">
+              <div className="bw-panel-header">
+                <div>
+                  <h2 className="bw-panel-title">Mandatory MFA Enrollment</h2>
+                  <p className="bw-panel-subtitle">
+                    Privileged roles require TOTP verification before accessing operational records.
+                  </p>
+                </div>
+              </div>
+              {!mfaSetupSecret ? (
+                <button
+                  type="button"
+                  className="bw-button bw-button-primary"
+                  style={{ inlineSize: "100%" }}
+                  onClick={() => void handleStartMfaSetup()}
+                >
+                  Generate TOTP Secret
                 </button>
-              </form>
-            )}
+              ) : (
+                <form onSubmit={handleConfirmMfa}>
+                  <div
+                    style={{
+                      padding: "0.75rem",
+                      borderRadius: "var(--bw-radius-md)",
+                      backgroundColor: "var(--bw-color-surface-subtle)",
+                      border: "1px solid var(--bw-color-border)",
+                      marginBlockEnd: "1rem",
+                    }}
+                  >
+                    <div style={{ fontSize: "0.75rem", color: "var(--bw-color-text-secondary)", marginBlockEnd: "0.25rem" }}>
+                      Authenticator Setup Secret
+                    </div>
+                    <code className="bw-mono" style={{ fontWeight: 700, wordBreak: "break-all" }}>
+                      {mfaSetupSecret}
+                    </code>
+                  </div>
+                  <div className="bw-field">
+                    <label htmlFor="mfa-confirm-code">Enter 6-Digit Verification Code</label>
+                    <input
+                      id="mfa-confirm-code"
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      maxLength={6}
+                      placeholder="000000"
+                      className="bw-input"
+                      value={mfaConfirmCode}
+                      onChange={(e) => setMfaConfirmCode(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="bw-button bw-button-primary" style={{ inlineSize: "100%" }}>
+                    Verify and Enable MFA
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         ) : (
           <>
             {summary ? (
-              <div style={{ display: "grid", gap: "0.5rem" }}>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
-                  <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--bw-color-text-secondary)" }}>
-                    {summary.scope === "org_unit"
-                      ? `Authorised Unit Scope (${summary.org_node?.name ?? "Assigned Unit"}):`
-                      : "Tenant-Wide Scope:"}
+              <div className="bw-kpi-grid" aria-label="Operational Summary Metrics">
+                <div className="bw-kpi-card">
+                  <span className="bw-kpi-label">{isUnitScoped ? "Unit Incidents" : "Tenant Incidents"}</span>
+                  <span className="bw-kpi-value">{summary.totals.incidents}</span>
+                  <span className="bw-kpi-meta">
+                    {summary.scope === "tenant" && summary.unit_totals
+                      ? `Authorised Unit (${summary.org_node?.name ?? "Unit"}): ${summary.unit_totals.incidents}`
+                      : scopeTitle}
                   </span>
-                  <StatusBadge
-                    tone="info"
-                    label={`${summary.scope === "org_unit" ? "Unit" : "Tenant"} Incidents: ${summary.totals.incidents}`}
-                  />
-                  <StatusBadge
-                    tone="info"
-                    label={`${summary.scope === "org_unit" ? "Unit" : "Tenant"} Evidence Items: ${summary.totals.evidence_items}`}
-                  />
-                  <StatusBadge
-                    tone="neutral"
-                    label={`${summary.scope === "org_unit" ? "Unit" : "Tenant"} Active Legal Holds: ${summary.totals.active_legal_holds}`}
-                  />
-                  {summary.totals.unverified_community_submissions !== null ? (
-                    <StatusBadge
-                      tone="unverified"
-                      label={`Unverified Community Queue: ${summary.totals.unverified_community_submissions}`}
-                    />
-                  ) : null}
                 </div>
-                {summary.scope === "tenant" && summary.unit_totals ? (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
-                    <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--bw-color-text-secondary)" }}>
-                      Authorised Unit ({summary.org_node?.name ?? "Assigned Unit"}):
-                    </span>
-                    <StatusBadge tone="neutral" label={`Unit Incidents: ${summary.unit_totals.incidents}`} />
-                    <StatusBadge tone="neutral" label={`Unit Evidence Items: ${summary.unit_totals.evidence_items}`} />
+                <div className="bw-kpi-card">
+                  <span className="bw-kpi-label">{isUnitScoped ? "Unit Evidence Items" : "Tenant Evidence Items"}</span>
+                  <span className="bw-kpi-value">{summary.totals.evidence_items}</span>
+                  <span className="bw-kpi-meta">
+                    {summary.scope === "tenant" && summary.unit_totals
+                      ? `Authorised Unit: ${summary.unit_totals.evidence_items}`
+                      : "SHA-256 hash-verified"}
+                  </span>
+                </div>
+                <div className="bw-kpi-card">
+                  <span className="bw-kpi-label">Active Legal Holds</span>
+                  <span className="bw-kpi-value">{summary.totals.active_legal_holds}</span>
+                  <span className="bw-kpi-meta">Protected from retention purge</span>
+                </div>
+                {summary.totals.unverified_community_submissions !== null ? (
+                  <div className="bw-kpi-card">
+                    <span className="bw-kpi-label">Unverified Community Queue</span>
+                    <span className="bw-kpi-value">{summary.totals.unverified_community_submissions}</span>
+                    <span className="bw-kpi-meta">Awaiting officer review</span>
                   </div>
                 ) : null}
               </div>
             ) : null}
 
             <form className="bw-panel" onSubmit={handleCreateIncident} aria-labelledby="new-inc-heading">
-              <h2 id="new-inc-heading" style={{ marginBlockStart: 0, fontSize: "1.125rem" }}>
-                Create Officer Incident Report
-              </h2>
-              <div style={{ display: "grid", gap: "0.75rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              <div className="bw-panel-header">
+                <div>
+                  <h2 id="new-inc-heading" className="bw-panel-title">
+                    Create Officer Incident Report
+                  </h2>
+                  <p className="bw-panel-subtitle">
+                    Submitted records receive a unique reference number and immutable audit trail.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bw-form-grid-2">
                 <div className="bw-field">
-                  <label htmlFor="inc-title">Title</label>
-                  <input id="inc-title" required className="bw-input" value={incTitle} onChange={(e) => setIncTitle(e.target.value)} />
+                  <label htmlFor="inc-title">Incident Title</label>
+                  <input
+                    id="inc-title"
+                    required
+                    placeholder="Concise operational summary"
+                    className="bw-input"
+                    value={incTitle}
+                    onChange={(e) => setIncTitle(e.target.value)}
+                  />
                 </div>
                 <div className="bw-field">
-                  <label htmlFor="inc-cat">Category</label>
-                  <select id="inc-cat" className="bw-select" value={incCategory} onChange={(e) => setIncCategory(e.target.value)}>
+                  <label htmlFor="inc-cat">Incident Category</label>
+                  <select
+                    id="inc-cat"
+                    className="bw-select"
+                    value={incCategory}
+                    onChange={(e) => setIncCategory(e.target.value)}
+                  >
                     <option value="suspicious_activity">Suspicious Border-Related Activity</option>
                     <option value="suspected_trafficking">Suspected Trafficking or Smuggling</option>
                     <option value="irregular_crossing">Suspected Irregular Border Crossing</option>
@@ -481,12 +598,21 @@ export default function OperationsHomePage() {
                     <option value="officer_patrol_log">Officer Patrol Observation</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="bw-form-grid-3">
                 <div className="bw-field">
-                  <label htmlFor="inc-area">Border Area / Post</label>
-                  <input id="inc-area" className="bw-input" value={incArea} onChange={(e) => setIncArea(e.target.value)} />
+                  <label htmlFor="inc-area">Border Area / Control Post</label>
+                  <input
+                    id="inc-area"
+                    placeholder="e.g. Jibia Border Post, Katsina"
+                    className="bw-input"
+                    value={incArea}
+                    onChange={(e) => setIncArea(e.target.value)}
+                  />
                 </div>
                 <div className="bw-field">
-                  <label htmlFor="inc-lat">Latitude (optional, -90 to 90)</label>
+                  <label htmlFor="inc-lat">Latitude (optional)</label>
                   <input
                     id="inc-lat"
                     type="number"
@@ -499,9 +625,10 @@ export default function OperationsHomePage() {
                     value={incLatitude}
                     onChange={(e) => setIncLatitude(e.target.value)}
                   />
+                  <span className="bw-field-hint">Range: -90 to 90</span>
                 </div>
                 <div className="bw-field">
-                  <label htmlFor="inc-lng">Longitude (optional, -180 to 180)</label>
+                  <label htmlFor="inc-lng">Longitude (optional)</label>
                   <input
                     id="inc-lng"
                     type="number"
@@ -514,43 +641,91 @@ export default function OperationsHomePage() {
                     value={incLongitude}
                     onChange={(e) => setIncLongitude(e.target.value)}
                   />
+                  <span className="bw-field-hint">Range: -180 to 180</span>
                 </div>
               </div>
+
               <div className="bw-field">
                 <label htmlFor="inc-desc">Observation Details</label>
-                <textarea id="inc-desc" required rows={3} className="bw-textarea" value={incDescription} onChange={(e) => setIncDescription(e.target.value)} />
+                <textarea
+                  id="inc-desc"
+                  required
+                  rows={3}
+                  placeholder="Record factual observations, sequence of events, and relevant border context..."
+                  className="bw-textarea"
+                  value={incDescription}
+                  onChange={(e) => setIncDescription(e.target.value)}
+                />
               </div>
-              <button type="submit" className="bw-button bw-button-primary">
-                Submit incident report
-              </button>
+
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button type="submit" className="bw-button bw-button-primary">
+                  Submit Incident Report
+                </button>
+              </div>
             </form>
 
             {selected ? (
-              <div style={{ display: "grid", gap: "1rem", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+              <div className="bw-form-grid-2">
                 <form className="bw-panel" onSubmit={handleAmendIncident}>
-                  <h2 style={{ marginBlockStart: 0, fontSize: "1.0625rem" }}>
-                    Amend {selected.reference_number} (v{selected.version})
-                  </h2>
-                  <div className="bw-field">
-                    <label htmlFor="amend-desc">Updated description</label>
-                    <textarea id="amend-desc" required rows={3} className="bw-textarea" value={amendDescription} onChange={(e) => setAmendDescription(e.target.value)} />
+                  <div className="bw-panel-header">
+                    <div>
+                      <h2 className="bw-panel-title">
+                        Amend {selected.reference_number} (v{selected.version})
+                      </h2>
+                      <p className="bw-panel-subtitle">Original report history is preserved immutably.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="bw-button bw-button-secondary bw-button-sm"
+                      onClick={() => setSelected(null)}
+                    >
+                      Close
+                    </button>
                   </div>
                   <div className="bw-field">
-                    <label htmlFor="amend-reason">Change reason (required for audit)</label>
-                    <input id="amend-reason" required className="bw-input" value={amendReason} onChange={(e) => setAmendReason(e.target.value)} />
+                    <label htmlFor="amend-desc">Updated Description</label>
+                    <textarea
+                      id="amend-desc"
+                      required
+                      rows={3}
+                      className="bw-textarea"
+                      value={amendDescription}
+                      onChange={(e) => setAmendDescription(e.target.value)}
+                    />
+                  </div>
+                  <div className="bw-field">
+                    <label htmlFor="amend-reason">Change Reason (required for audit)</label>
+                    <input
+                      id="amend-reason"
+                      required
+                      className="bw-input"
+                      value={amendReason}
+                      onChange={(e) => setAmendReason(e.target.value)}
+                    />
                   </div>
                   <button type="submit" className="bw-button bw-button-primary">
-                    Save controlled amendment
+                    Save Controlled Amendment
                   </button>
                 </form>
 
                 <form className="bw-panel" onSubmit={handleReviewTransition}>
-                  <h2 style={{ marginBlockStart: 0, fontSize: "1.0625rem" }}>
-                    Supervisory Review — {selected.reference_number}
-                  </h2>
+                  <div className="bw-panel-header">
+                    <div>
+                      <h2 className="bw-panel-title">
+                        Supervisory Review — {selected.reference_number}
+                      </h2>
+                      <p className="bw-panel-subtitle">All workflow transitions are recorded permanently.</p>
+                    </div>
+                  </div>
                   <div className="bw-field">
                     <label htmlFor="review-stage">Target Workflow Stage</label>
-                    <select id="review-stage" className="bw-select" value={targetStage} onChange={(e) => setTargetStage(e.target.value)}>
+                    <select
+                      id="review-stage"
+                      className="bw-select"
+                      value={targetStage}
+                      onChange={(e) => setTargetStage(e.target.value)}
+                    >
                       <option value="received">Received</option>
                       <option value="initial_review">Initial Review</option>
                       <option value="clarification_required">Additional Information Required</option>
@@ -562,25 +737,70 @@ export default function OperationsHomePage() {
                     </select>
                   </div>
                   <div className="bw-field">
-                    <label htmlFor="review-notes">Review decision notes</label>
-                    <textarea id="review-notes" rows={3} className="bw-textarea" value={reviewNotes} onChange={(e) => setReviewNotes(e.target.value)} />
+                    <label htmlFor="review-notes">Review Decision Notes</label>
+                    <textarea
+                      id="review-notes"
+                      rows={3}
+                      className="bw-textarea"
+                      value={reviewNotes}
+                      onChange={(e) => setReviewNotes(e.target.value)}
+                    />
                   </div>
                   <button type="submit" className="bw-button bw-button-primary">
-                    Record review decision
+                    Record Review Decision
                   </button>
                 </form>
               </div>
             ) : null}
+
+            <div style={{ display: "grid", gap: "0.75rem" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "0.75rem",
+                }}
+              >
+                <input
+                  type="search"
+                  aria-label="Filter incident queue"
+                  placeholder="Search by reference, title, category, or border post..."
+                  className="bw-input"
+                  style={{ maxInlineSize: "24rem", minBlockSize: "38px" }}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <label htmlFor="queue-stage-filter" style={{ fontSize: "0.8125rem", fontWeight: 600, color: "var(--bw-color-text-secondary)" }}>
+                    Stage:
+                  </label>
+                  <select
+                    id="queue-stage-filter"
+                    className="bw-select-compact"
+                    value={stageFilter}
+                    onChange={(e) => setStageFilter(e.target.value)}
+                  >
+                    <option value="all">All Stages ({incidents.length})</option>
+                    <option value="submitted">Submitted</option>
+                    <option value="initial_review">Initial Review</option>
+                    <option value="verified">Verified</option>
+                    <option value="closed">Closed</option>
+                  </select>
+                </div>
+              </div>
+
+              <DataTable
+                caption={`${theme.terminology.incidentReport} Queue`}
+                columns={columns}
+                rows={filteredIncidents}
+                rowKey={(row) => row.uuid}
+                emptyMessage={t("empty.noRecords")}
+              />
+            </div>
           </>
         )}
-
-        <DataTable
-          caption={`${theme.terminology.incidentReport} Queue`}
-          columns={columns}
-          rows={incidents}
-          rowKey={(row) => row.uuid}
-          emptyMessage={t("empty.noRecords")}
-        />
       </section>
     </AppShell>
   );
