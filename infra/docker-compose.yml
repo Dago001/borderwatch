@@ -58,7 +58,18 @@ services:
       timeout: 5s
       retries: 10
 
+  clamav:
+    image: clamav/clamav:stable
+    container_name: borderwatch-clamav
+    profiles: ["security"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CLAMAV_PORT:-3310}:3310"
+    volumes:
+      - borderwatch_clamav_data:/var/lib/clamav
+
 volumes:
   borderwatch_mysql_data:
   borderwatch_redis_data:
   borderwatch_minio_data:
+  borderwatch_clamav_data:

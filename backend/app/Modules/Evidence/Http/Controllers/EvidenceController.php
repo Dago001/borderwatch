@@ -9,6 +9,7 @@ use App\Modules\Audit\Services\AuditLogger;
 use App\Modules\Evidence\Models\EvidenceCustodyEvent;
 use App\Modules\Evidence\Models\EvidenceHash;
 use App\Modules\Evidence\Models\EvidenceItem;
+use App\Modules\Evidence\Services\MalwareScannerService;
 use App\Modules\Incidents\Models\Incident;
 use App\Modules\Shared\Http\ProblemDetails;
 use App\Modules\Tenancy\Support\TenantContext;
@@ -39,6 +40,7 @@ final class EvidenceController extends Controller
     public function __construct(
         private readonly TenantContext $tenantContext,
         private readonly AuditLogger $audit,
+        private readonly MalwareScannerService $malwareScanner,
     ) {}
 
     public function storeForIncident(Request $request, string $incidentUuid): JsonResponse
@@ -87,6 +89,9 @@ final class EvidenceController extends Controller
         }
 
         $realPath = $file->getRealPath();
+        if ($scanError = $this->enforceMalwareScan($request, $realPath, 'incident', $incident->uuid, $file->getClientOriginalName())) {
+            return $scanError;
+        }
         $finfo = new \finfo(FILEINFO_MIME_TYPE);
         $detectedMime = (string) $finfo->file($realPath);
         $serverSha256 = (string) hash_file('sha256', $realPath);
@@ -230,6 +235,9 @@ final class EvidenceController extends Controller
         }
 
         $realPath = $file->getRealPath();
+        if ($scanError = $this->enforceMalwareScan($request, $realPath, 'community_submission', $submission->uuid, $file->getClientOriginalName())) {
+            return $scanError;
+        }
         $finfo = new \finfo(FILEINFO_MIME_TYPE);
         $detectedMime = (string) $finfo->file($realPath);
         $serverSha256 = (string) hash_file('sha256', $realPath);
@@ -575,6 +583,64 @@ final class EvidenceController extends Controller
         $detectedMime = (string) $finfo->file($realPath);
         if (! in_array($detectedMime, self::ALLOWED_MIMES, true)) {
             return sprintf('Detected media type "%s" is not permitted for evidence uploads.', $detectedMime);
+        }
+
+        return null;
+    }
+
+    private function enforceMalwareScan(
+        Request $request,
+        string $realPath,
+        string $targetType,
+        string $targetUuid,
+        string $originalFilename,
+    ): ?JsonResponse {
+        $result = $this->malwareScanner->scanFile($realPath);
+
+        if ($result['status'] === 'infected') {
+            $this->audit->record(
+                action: 'evidence.malware_detected',
+                outcome: 'denied',
+                targetType: $targetType,
+                targetId: $targetUuid,
+                context: [
+                    'original_filename' => $originalFilename,
+                    'engine' => $result['engine'],
+                    'signature' => $result['signature'],
+                ],
+                request: $request,
+            );
+
+            return ProblemDetails::response(
+                $request,
+                422,
+                'Malware Detected',
+                'The uploaded file failed malware inspection and was rejected before storage.',
+                'malware-detected',
+            );
+        }
+
+        if ($result['status'] === 'unavailable' && (bool) config('evidence.fail_closed', true)) {
+            $this->audit->record(
+                action: 'evidence.malware_scanner_unavailable',
+                outcome: 'failure',
+                targetType: $targetType,
+                targetId: $targetUuid,
+                context: [
+                    'original_filename' => $originalFilename,
+                    'engine' => $result['engine'],
+                    'detail' => $result['detail'],
+                ],
+                request: $request,
+            );
+
+            return ProblemDetails::response(
+                $request,
+                503,
+                'Malware Scanner Unavailable',
+                'Evidence uploads are temporarily suspended because the malware scanning service is unavailable.',
+                'malware-scanner-unavailable',
+            );
         }
 
         return null;
